@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Между нами</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#151916;color:#f2eee3;font-family:Arial,sans-serif;min-height:100vh;padding:22px}
+main{max-width:520px;margin:35px auto}
+h1{text-align:center;color:#d9b66d;font-size:36px;margin-bottom:5px}
+.sub{text-align:center;color:#a9aa9f;margin-bottom:30px}
+.card{background:#222923;border:1px solid #39443a;border-radius:18px;padding:22px;margin:15px 0}
+input,button{width:100%;padding:15px;border-radius:10px;font-size:16px;margin-top:10px}
+input{background:#151916;color:white;border:1px solid #566052}
+button{background:#c9a65e;color:#171914;border:0;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.5}
+.secondary{background:#39443a;color:#eee}
+.small{color:#aaa;font-size:13px;text-align:center}
+.hidden{display:none}
+.question{font-size:23px;line-height:1.4;margin:25px 0}
+.gold{color:#d9b66d}
+.answer{background:#303a32;padding:13px;border-radius:10px;margin:10px 0}
+#message{color:#d9b66d;text-align:center;margin:15px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Между нами</h1>
+<div class="sub">Игра для двоих. Только честные ответы.</div>
+
+<section id="start" class="card">
+<h3>Начнём игру?</h3>
+<input id="name" placeholder="Твоё имя">
+<button onclick="createRoom()">Создать комнату</button>
+<div class="small">Или присоединиться к другому игроку</div>
+<input id="code" placeholder="Код комнаты">
+<button class="secondary" onclick="joinRoom()">Войти по коду</button>
+<div id="message"></div>
+</section>
+
+<section id="game" class="card hidden">
+<div class="small" id="roomInfo"></div>
+<h3 id="stage" class="gold"></h3>
+<div class="small" id="progress"></div>
+<div class="question" id="question"></div>
+<div id="answerArea">
+<input id="answer" placeholder="Твой ответ">
+<button onclick="sendAnswer()">Ответить</button>
+</div>
+<div id="waiting" class="hidden">
+<p class="gold">Твой ответ сохранён.</p>
+<p>Ждём второго игрока…</p>
+</div>
+<div id="revealed" class="hidden"></div>
+<button id="next" class="hidden secondary" onclick="nextQuestion()">Следующий вопрос</button>
+</section>
+
+<section id="finish" class="card hidden">
+<h2 class="gold">Игра окончена!</h2>
+<div id="stats"></div>
+<div id="history"></div>
+<button onclick="location.reload()">Сыграть ещё раз</button>
+</section>
+</main>
+
+<script>
+const SUPABASE_URL = "https://vribhlbzysfnvpdwszgd.supabase.co";
+const SUPABASE_KEY = "sb_publishable_tZvhkKNQX-lgq2R8XCB_Iw_syfhzlZ4";
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const stages = [
+["Разогрев",[
+"Кто из вас чаще первым пишет?",
+"Кто дольше собирается перед выходом?",
+"Кто чаще опаздывает?"
+]],
+["Смех и привычки",[
+"Какая моя привычка тебя смешит?",
+"Кто из нас более упрямый?",
+"Кто чаще делает вид, что не обиделся?"
+]],
+["Ближе",[
+"Что тебе больше всего нравится в нашем общении?",
+"Какой момент со мной ты часто вспоминаешь?",
+"Что тебе хотелось бы делать вместе чаще?"
+]],
+["Без фильтров",[
+"О чём ты давно хотел меня спросить?",
+"Что тебе бывает сложно мне сказать?",
+"В чём мы совсем не похожи?"
+]],
+["Горячо 18+",[
+"Что для тебя самое привлекательное во мне?",
+"Какой поцелуй ты считаешь идеальным?",
+"Что может создать между нами особенную атмосферу?"
+]],
+["Очень горячо 18+",[
+"Какой романтический момент ты хотел бы повторить?",
+"Что для тебя самое смелое проявление симпатии?",
+"Какой сюрприз от меня тебя бы удивил?"
+]]
+];
+
+let roomCode="", token="", playerId="", q=0, timer=null;
+const total=stages.reduce((n,s)=>n+s[1].length,0);
+
+function questionAt(index){
+ let n=index;
+ for(let s=0;s<stages.length;s++){
+  if(n<stages[s][1].length)return {stage:s,text:stages[s][1][n]};
+  n-=stages[s][1].length;
+ }
+ return null;
+}
+function showMessage(t){document.getElementById("message").textContent=t}
+function enterGame(data){
+ roomCode=data.room_code;token=data.player_token;playerId=data.player_id;
+ localStorage.setItem("mn_room",roomCode);
+ localStorage.setItem("mn_token",token);
+ document.getElementById("start").classList.add("hidden");
+ document.getElementById("game").classList.remove("hidden");
+ document.getElementById("roomInfo").textContent="Код комнаты: "+roomCode+" — отправь его второму игроку";
+ renderQuestion();
+}
+async function createRoom(){
+ const name=document.getElementById("name").value.trim();
+ if(!name)return showMessage("Введи своё имя");
+ const {data,error}=await db.rpc("create_game_room",{p_name:name});
+ if(error)return showMessage(error.message);
+ enterGame(data);
+}
+async function joinRoom(){
+ const name=document.getElementById("name").value.trim();
+ const code=document.getElementById("code").value.trim();
+ if(!name||!code)return showMessage("Введи имя и код комнаты");
+ const {data,error}=await db.rpc("join_game_room",{p_code:code,p_name:name});
+ if(error)return showMessage(error.message);
+ enterGame(data);
+}
+function renderQuestion(){
+ if(q>=total)return finishGame();
+ const item=questionAt(q);
+ document.getElementById("stage").textContent=stages[item.stage][0];
+ document.getElementById("progress").textContent="Вопрос "+(q+1)+" из "+total;
+ document.getElementById("question").textContent=item.text;
+ document.getElementById("answer").value="";
+ document.getElementById("answerArea").classList.remove("hidden");
+ document.getElementById("waiting").classList.add("hidden");
+ document.getElementById("revealed").classList.add("hidden");
+ document.getElementById("next").classList.add("hidden");
+}
+async function sendAnswer(){
+ const answer=document.getElementById("answer").value.trim();
+ if(!answer)return;
+ const {error}=await db.rpc("submit_game_answer",{
+  p_code:roomCode,p_token:token,p_question_index:q,p_answer:answer
+ });
+ if(error)return alert(error.message);
+ document.getElementById("answerArea").classList.add("hidden");
+ document.getElementById("waiting").classList.remove("hidden");
+ checkState();
+ timer=setInterval(checkState,1500);
+}
+async function checkState(){
+ const {data,error}=await db.rpc("get_game_state",{
+  p_code:roomCode,p_token:token,p_question_index:q
+ });
+ if(error)return;
+ if(data.both_answered){
+  clearInterval(timer);
+  document.getElementById("waiting").classList.add("hidden");
+  const box=document.getElementById("revealed");
+  box.classList.remove("hidden");
+  box.innerHTML="<h3 class='gold'>Ответы открыты!</h3>";
+  data.answers.forEach(a=>{
+   const div=document.createElement("div");
+   div.className="answer";
+   div.textContent=a.name+": "+a.answer;
+   box.appendChild(div);
+  });
+  document.getElementById("next").classList.remove("hidden");
+ }
+}
+function nextQuestion(){q++;renderQuestion()}
+async function finishGame(){
+ clearInterval(timer);
+ document.getElementById("game").classList.add("hidden");
+ document.getElementById("finish").classList.remove("hidden");
+ let matches=0, history=[];
+ for(let i=0;i<total;i++){
+  const {data}=await db.rpc("get_game_state",{
+   p_code:roomCode,p_token:token,p_question_index:i
+  });
+  if(data&&data.both_answered){
+   const a=data.answers;
+   const same=a[0].answer.trim().toLowerCase()===a[1].answer.trim().toLowerCase();
+   if(same)matches++;
+   history.push({i,answers:a,same});
+  }
+ }
+ document.getElementById("stats").innerHTML=
+  "<p>Вопросов с двумя ответами: "+history.length+" из "+total+"</p>"+
+  "<p>Совпадений: "+matches+"</p>"+
+  "<p>Совпадение ответов: "+(history.length?Math.round(matches/history.length*100):0)+"%</p>";
+ const list=document.getElementById("history");
+ history.forEach(h=>{
+  const item=questionAt(h.i);
+  const div=document.createElement("div");
+  div.className="answer";
+  const title=document.createElement("b");
+  title.textContent=item.text;
+  div.appendChild(title);
+  h.answers.forEach(a=>{
+   const p=document.createElement("p");
+   p.textContent=a.name+": "+a.answer;
+   div.appendChild(p);
+  });
+  const result=document.createElement("p");
+  result.className="gold";
+  result.textContent=h.same?"Ответы совпали":"Ответы разные";
+  div.appendChild(result);
+  list.appendChild(div);
+ });
+}
+</script>
+</body>
+</html>
